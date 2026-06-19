@@ -1,0 +1,7 @@
+.prisma/
+src/generated
+node_modules
+.env
+.env*.local
+.next/
+tsconfig.tsbuildinfo

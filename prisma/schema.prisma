@@ -1,0 +1,360 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  ADMIN
+  DOCTOR
+  SALES
+  CUSTOMER
+}
+
+enum PetSpecies {
+  DOG
+  CAT
+  BIRD
+  EXOTIC
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  IN_TREATMENT
+  COMPLETED
+  CANCELLED
+}
+
+enum ProductCategory {
+  DOG_FOOD
+  CAT_FOOD
+  PET_TREATS
+  PRESCRIPTION_DIET
+  MEDICAL_SUPPLEMENT
+  GROOMING_ACCESSORY
+}
+
+enum InventoryPool {
+  CLINICAL
+  RETAIL
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum OrderChannel {
+  ONLINE
+  IN_STORE
+}
+
+enum PaymentMethod {
+  CASH_ON_DELIVERY
+  MOBILE_WALLET
+}
+
+enum InventoryTransactionReason {
+  RETAIL_SALE
+  PRESCRIPTION
+  RESTOCK
+  ADJUSTMENT
+}
+
+// ─── Auth & Profiles ─────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  phone        String?
+  role         UserRole @default(CUSTOMER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  pets                 Pet[]
+  orders               Order[]
+  appointmentsAsOwner  Appointment[] @relation("AppointmentOwner")
+  appointmentsAsDoctor Appointment[] @relation("AppointmentDoctor")
+  medicalRecords       MedicalRecord[]
+  blogPosts            BlogPost[]
+
+  @@index([role])
+  @@index([phone])
+}
+
+// ─── Pets ────────────────────────────────────────────────────────────────────
+
+model Pet {
+  id        String     @id @default(cuid())
+  ownerId   String
+  name      String
+  species   PetSpecies
+  breed     String?
+  age       Int?
+  weight    Decimal?   @db.Decimal(5, 2)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  owner          User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  appointments   Appointment[]
+  medicalRecords MedicalRecord[]
+
+  @@index([ownerId])
+  @@index([name])
+  @@index([ownerId, name])
+}
+
+// ─── Appointments ────────────────────────────────────────────────────────────
+
+model Appointment {
+  id          String            @id @default(cuid())
+  petId       String
+  ownerId     String
+  doctorId    String?
+  status      AppointmentStatus @default(PENDING)
+  scheduledAt DateTime
+  reason      String?
+  notes       String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  pet           Pet            @relation(fields: [petId], references: [id])
+  owner         User           @relation("AppointmentOwner", fields: [ownerId], references: [id])
+  doctor        User?          @relation("AppointmentDoctor", fields: [doctorId], references: [id])
+  medicalRecord MedicalRecord?
+
+  @@index([petId])
+  @@index([ownerId])
+  @@index([doctorId])
+  @@index([status])
+  @@index([scheduledAt])
+  @@index([doctorId, scheduledAt])
+  @@index([status, scheduledAt])
+}
+
+// ─── Clinical Records (EMR) ──────────────────────────────────────────────────
+
+model MedicalRecord {
+  id            String   @id @default(cuid())
+  appointmentId String   @unique
+  petId         String
+  doctorId      String
+  weight        Decimal? @db.Decimal(5, 2)
+  temperature   Decimal? @db.Decimal(4, 1)
+  diagnosis     String?
+  clinicalNotes String?  @db.Text
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  appointment       Appointment        @relation(fields: [appointmentId], references: [id])
+  pet               Pet                @relation(fields: [petId], references: [id])
+  doctor            User               @relation(fields: [doctorId], references: [id])
+  prescriptionItems PrescriptionItem[]
+
+  @@index([petId])
+  @@index([doctorId])
+  @@index([petId, createdAt])
+}
+
+model PrescriptionItem {
+  id              String  @id @default(cuid())
+  medicalRecordId String
+  inventoryId     String
+  dosage          String
+  quantity        Int
+  instructions    String?
+
+  medicalRecord MedicalRecord @relation(fields: [medicalRecordId], references: [id], onDelete: Cascade)
+  inventory     Inventory     @relation(fields: [inventoryId], references: [id])
+
+  @@index([medicalRecordId])
+  @@index([inventoryId])
+}
+
+// ─── Inventory (Dual Pool) ───────────────────────────────────────────────────
+
+model Inventory {
+  id                String        @id @default(cuid())
+  pool              InventoryPool
+  name              String
+  sku               String        @unique
+  description       String?       @db.Text
+  quantity          Int           @default(0)
+  lowStockThreshold Int           @default(10)
+  unit              String        @default("unit")
+  costPrice         Decimal?      @db.Decimal(10, 2)
+  sellPrice         Decimal?      @db.Decimal(10, 2)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  product           Product?
+  prescriptionItems PrescriptionItem[]
+  transactions      InventoryTransaction[]
+  orderItems        OrderItem[]
+
+  @@index([pool])
+  @@index([sku])
+  @@index([pool, quantity])
+  @@index([name])
+}
+
+model InventoryTransaction {
+  id          String                     @id @default(cuid())
+  inventoryId String
+  delta       Int
+  reason      InventoryTransactionReason
+  referenceId String?
+  createdAt   DateTime                   @default(now())
+
+  inventory Inventory @relation(fields: [inventoryId], references: [id])
+
+  @@index([inventoryId])
+  @@index([createdAt])
+  @@index([inventoryId, createdAt])
+  @@index([reason])
+}
+
+// ─── Contact ───────────────────────────────────────────────────────────────────
+
+model ContactInquiry {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  phone     String?
+  subject   String
+  message   String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([email])
+}
+
+// ─── E-Commerce ──────────────────────────────────────────────────────────────
+
+model Product {
+  id          String          @id @default(cuid())
+  name        String
+  slug        String          @unique
+  description String?         @db.Text
+  category    ProductCategory
+  costPrice   Decimal         @default(0) @db.Decimal(10, 2)
+  price       Decimal         @db.Decimal(10, 2)
+  imageUrl    String?
+  isActive    Boolean         @default(true)
+  inventoryId String          @unique
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  inventory  Inventory      @relation(fields: [inventoryId], references: [id])
+  orderItems OrderItem[]
+  images     ProductImage[]
+
+  @@index([category])
+  @@index([isActive])
+  @@index([category, isActive])
+}
+
+model ProductImage {
+  id          String   @id @default(cuid())
+  productId   String
+  url         String
+  storagePath String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@index([productId, sortOrder])
+}
+
+model Order {
+  id              String        @id @default(cuid())
+  customerId      String
+  status          OrderStatus   @default(PENDING)
+  channel         OrderChannel  @default(ONLINE)
+  total           Decimal       @db.Decimal(10, 2)
+  paymentMethod   PaymentMethod
+  shippingName    String
+  shippingPhone   String
+  shippingAddress String        @db.Text
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  customer   User        @relation(fields: [customerId], references: [id])
+  orderItems OrderItem[]
+
+  @@index([customerId])
+  @@index([status])
+  @@index([customerId, status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id          String   @id @default(cuid())
+  orderId     String
+  productId   String?
+  inventoryId String?
+  itemName    String   @default("")
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(10, 2)
+
+  order     Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product?   @relation(fields: [productId], references: [id])
+  inventory Inventory? @relation(fields: [inventoryId], references: [id])
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([inventoryId])
+}
+
+// ─── Blog ────────────────────────────────────────────────────────────────────
+
+model BlogPost {
+  id        String   @id @default(cuid())
+  title     String
+  slug      String   @unique
+  excerpt   String?
+  content   String   @db.Text
+  coverUrl  String?
+  published Boolean  @default(false)
+  authorId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author User          @relation(fields: [authorId], references: [id])
+  tags   BlogPostTag[]
+
+  @@index([published])
+  @@index([slug])
+  @@index([createdAt])
+}
+
+model BlogTag {
+  id    String @id @default(cuid())
+  name  String @unique
+  slug  String @unique
+  posts BlogPostTag[]
+}
+
+model BlogPostTag {
+  postId String
+  tagId  String
+  post   BlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag    BlogTag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([postId, tagId])
+}
